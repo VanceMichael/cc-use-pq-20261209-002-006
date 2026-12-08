@@ -167,7 +167,9 @@ export class Writer {
   }
 }
 
-export type PacketKind = 'survey' | 'handoff';
+export type PacketKind = 'survey' | 'handoff' | 'reservation';
+
+const KIND_TAG = { survey: 1, handoff: 2, reservation: 3 } as const;
 
 export function encodeEnvelope(kind: PacketKind, records: readonly Buffer[]): Buffer {
   integer(records.length, 'number of records', 1, MAX_ITEMS);
@@ -186,7 +188,7 @@ export function encodeEnvelope(kind: PacketKind, records: readonly Buffer[]): Bu
   const header = Buffer.alloc(HEADER_BYTES);
   magic.copy(header);
   header[4] = 1;
-  header[5] = kind === 'survey' ? 1 : 2;
+  header[5] = KIND_TAG[kind];
   header.writeUInt16LE(records.length, 6);
   header.writeUInt32LE(data.length, 8);
   const signed = Buffer.concat([header, data]);
@@ -196,6 +198,18 @@ export function encodeEnvelope(kind: PacketKind, records: readonly Buffer[]): Bu
 export interface Envelope {
   records: Reader[];
   fingerprint: string;
+  kind: PacketKind;
+}
+
+export function detectEnvelopeKind(bytes: Buffer): PacketKind {
+  if (bytes.length < 6 || !bytes.subarray(0, 4).equals(magic) || bytes[4] !== 1) {
+    throw new DeskFault('invalid', 'unrecognized packet identifier', 0);
+  }
+  const entry = (Object.entries(KIND_TAG) as [PacketKind, number][]).find(([, tag]) => tag === bytes[5]);
+  if (!entry) {
+    throw new DeskFault('invalid', 'unsupported packet purpose', 5);
+  }
+  return entry[0];
 }
 
 export function decodeEnvelope(bytes: Buffer, kind: PacketKind): Envelope {
@@ -209,8 +223,7 @@ export function decodeEnvelope(bytes: Buffer, kind: PacketKind): Envelope {
   if (reader.byte() !== 1) {
     throw new DeskFault('invalid', 'unsupported packet version', 4);
   }
-  const type = kind === 'survey' ? 1 : 2;
-  if (reader.byte() !== type) {
+  if (reader.byte() !== KIND_TAG[kind]) {
     throw new DeskFault('invalid', 'packet has the wrong purpose', 5);
   }
   const count = integer(reader.u16(), 'number of records', 1, MAX_ITEMS);
@@ -238,5 +251,5 @@ export function decodeEnvelope(bytes: Buffer, kind: PacketKind): Envelope {
     records.push(new Reader(body.take(length), start));
   }
   body.end();
-  return { records, fingerprint: calculated.toString('hex') };
+  return { records, fingerprint: calculated.toString('hex'), kind };
 }

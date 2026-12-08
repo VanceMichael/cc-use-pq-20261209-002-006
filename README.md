@@ -15,13 +15,25 @@
 3. 在 `POST /loans` 登记借展物件。字段为 `id`、`label`、`owner`、`host`、`createdAt`、`dueAt` 以及 `zones`。每条区域规则包括 `zone`、`metric`（`width` 或 `moisture`）和非负整数 `tolerance`。时间用 Unix 毫秒，宽度用微米，潮湿度用千分之一百分点。
 4. 用 `application/octet-stream` 向 `POST /surveys` 上传检查包。每项必测区域和指标恰好出现一次。同一物件的返程检查按实际观察时间递增。原字节重投返回已有记录及该记录当前评价，同编号但字节不同的资料会被拒收。
 5. 返程进入隔离时，通过 `POST /surveys/{id}/clearance` 记录出借馆检查员的处置。提供 `reviewer`、`institution`、`evidence` 和 `decidedAt`。决定只作用于最新一次受到隔离的检查，之后重新测量会重新判断。
-6. 向 `POST /handoffs` 发送 `id`、`objectId`、`surveyId`、`from`、`to`、`issuedAt` 和 `seal`，收取二进制凭据。发件方是当前保管机构，收件方是出借机构，办理时间介于最后一次有效证据和借期截止之间。相同请求的重试返回相同字节。
+6. 实物仍在展出馆时，向 `POST /reservations` 发送 `id`、`objectId`、`surveyId`、`carrier`、`from`、`to`、`issuedAt`、`expiresAt` 和 `seal`，领取带签名的取货预约凭据。预约只证明取货资格，**不改变实物保管方**；其有效期须落在最新有效证据与借期截止之间，同一物件同时只允许一份未结预约。相同请求的重试返回相同字节。
+7. 出借馆可对同一返程证据补送保留意见：向 `POST /objections` 发送 `id`、`objectId`、`surveyId`、`reviewer`、`institution`、`evidence` 和 `raisedAt`。意见在预约之前或之后到达都会被保留；预约已存在时立即转为 `detained`（暂扣实体、阻断取货），原始预约字节仍可下载核对。通过 `POST /objections/{id}/resolution` 发送 `resolvedAt` 和 `resolution` 依约解决后，预约恢复为 `active`，可再次办理。三类消息按请求内容哈希去重，乱序到达与断网重投都不会产生重复决定。
+8. 向 `POST /handoffs` 发送 `id`、`objectId`、`surveyId`、`from`、`to`、`issuedAt` 和 `seal`，收取二进制交割回执。交割必须持有一份与证据匹配、未被暂扣且尚未到期的预约；办理时间介于最后一次有效证据、预约生效时刻与借期截止之间。交割完成即消费预约并唯一变更保管方，相同请求的重试返回相同字节，永远不会出现两个同时可用的交割结果。
 
-`GET /loans/{id}` 显示保管方、检查记录及交接。`GET /loans` 可按阶段 `stage`、期限 `before` 筛选，并使用 `limit` 和排他的物件编号 `after` 翻页。`GET /loans/{id}/history` 可按事件序号查询。到 `/surveys/{id}/packet` 和 `/handoffs/{id}/receipt` 下载原始二进制凭据。
+`GET /loans/{id}` 显示保管方、检查记录、当前预约（含 `status`、`expired`、`usable`）、全部异议以及交接。`GET /loans` 可按阶段 `stage`、期限 `before` 筛选，并使用 `limit` 和排他的物件编号 `after` 翻页。`GET /loans/{id}/history` 可按事件序号查询。到 `/surveys/{id}/packet`、`/reservations/{id}/token` 和 `/handoffs/{id}/receipt` 下载原始二进制凭据。
+
+## 预约与暂扣
+
+取货预约凭据使用独立的 `reservation` 包类型并带 HMAC，结构上无法被当作 `handoff` 回执受理。预约状态为 `active`、`detained` 或 `released`：
+
+- `active`：在 `expiresAt` 之前可用于办理交割；到期后 `usable` 变为 `false`，不能再当成最终交割。
+- `detained`：针对同一证据存在未决异议，实体被暂扣，取货环节收到 409；异议解决后回到 `active`。
+- `released`：预约已被交割消费，或因更新的返程测量取代了旧证据而作废；旧凭据仍可离线核验，只是不再可用。
+
+新的返程测量会作废旧证据上的未结预约，避免新旧两套交割结果并存。已经实际移交并签发的交割回执始终保留、可核对，不受后续异议影响；针对已交割物件的新异议会被拒绝。
 
 ## 离线核验
 
-使用 `npm start -- inspect-survey PACKET` 检查测量包并查看读数。`npm start -- verify RECEIPT` 用 `DESK_KEY` 核验已发交接。双方提供入馆和返程两份测量后，可运行 `npm start -- check-pair RECEIPT ARRIVAL RETURN` 检查两份资料是否支持回执里的比较，发现不一致时退出码为 2。回执通过指纹绑定返程包；单独提供的入馆包以交接方保存的原始资料为准。
+使用 `npm start -- inspect-survey PACKET` 检查测量包并查看读数。`npm start -- verify CREDENTIAL` 用 `DESK_KEY` 核验凭据，并依据包类型输出 `kind`：取货预约为 `reservation`（带 `expired` 与 `finalDelivery:false`），交割回执为 `handoff`（`finalDelivery:true`）。接货方离线即可分辨凭据证明的是原预约还是已完成的实物交割；有未决异议或预约到期时都不能把预约当成最终交割。双方提供入馆和返程两份测量后，可运行 `npm start -- check-pair RECEIPT ARRIVAL RETURN` 检查两份资料是否支持回执里的比较，发现不一致时退出码为 2；对预约凭据运行 `check-pair` 会被拒绝。回执通过指纹绑定返程包；单独提供的入馆包以交接方保存的原始资料为准。
 
 ## 包格式
 

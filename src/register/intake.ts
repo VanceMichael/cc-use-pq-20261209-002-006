@@ -1,3 +1,4 @@
+import { Appointments } from '../custody/appointments.js';
 import { Conservation, type Assessment } from '../conservation/assessment.js';
 import { DeskFault, sameDigest, token } from '../protocol/format.js';
 import { decodeSurvey, type DecodedSurvey, type Phase } from '../protocol/survey.js';
@@ -35,6 +36,7 @@ export class Intake {
     private readonly db: CollectionDatabase,
     private readonly catalogue: Catalogue,
     private readonly conservation: Conservation,
+    private readonly appointments: Appointments,
   ) {}
 
   accept(bytes: Buffer): IntakeResult {
@@ -61,6 +63,8 @@ export class Intake {
       const assessment = arrival ? this.conservation.assess(survey, arrival) : null;
       if (!arrival) {
         this.db.query.prepare("UPDATE objects SET status='held' WHERE id=?").run(loan.id);
+      } else {
+        this.appointments.supersede(loan.id, survey.observedAt);
       }
       this.db.log(loan.id, survey.phase === 'arrival' ? 'arrival-recorded' : 'return-measured',
         survey.id, survey.observedAt);

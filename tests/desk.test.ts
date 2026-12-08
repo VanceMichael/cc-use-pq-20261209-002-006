@@ -6,7 +6,8 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { acceptArrival, arrival, heldSurvey, plan, request, returned, sampleKey, setup } from '../examples/scenario.js';
+import { acceptArrival, appointment, arrival, heldSurvey, plan, request, returned,
+  sampleKey, setup } from '../examples/scenario.js';
 import { verifyReceipt } from '../src/custody/receipt.js';
 import { CollectionDesk } from '../src/desk/desk.js';
 import { explainReceipt, readOfflinePacket } from '../src/desk/inspection.js';
@@ -49,6 +50,7 @@ test('offline evidence can be reopened after process restart with competing conn
   const first = setup(path);
   acceptArrival(first);
   first.intake.accept(encodeSurvey(returned));
+  first.appointments.book(appointment);
   first.close();
   const left = new CollectionDesk(path, sampleKey);
   const right = new CollectionDesk(path, sampleKey);
@@ -73,6 +75,7 @@ test('audit binds the signed return and checks independent arrival observations'
   const end = encodeSurvey(returned);
   desk.intake.accept(first);
   desk.intake.accept(end);
+  desk.appointments.book(appointment);
   const issued = desk.custody.issue(request);
   const receipt = verifyReceipt(issued.receipt, sampleKey);
   assert.throws(() => verifyReceipt(issued.receipt, Buffer.alloc(32)), /could not be verified/);
@@ -127,6 +130,10 @@ test('HTTP records protocol failures before review and returns a stable signed a
   });
   assert.equal(decision.status, 200);
   assert.equal((await decision.json()).state, 'reviewed');
+  const booking = await app.post('/reservations', { ...appointment, issuedAt: 460 });
+  assert.equal(booking.status, 201);
+  assert.equal(booking.headers.get('content-type'), 'application/octet-stream');
+  await booking.arrayBuffer();
   const outgoing = await app.post('/handoffs', request);
   assert.equal(outgoing.status, 201);
   assert.equal(outgoing.headers.get('content-type'), 'application/octet-stream');
@@ -139,7 +146,8 @@ test('HTTP records protocol failures before review and returns a stable signed a
   assert.equal(card.handoff.id, request.id);
   const log = await (await app.get('/loans/DRUM-17/history?after=0&limit=20')).json();
   assert.deepEqual(log.map((entry: { action: string }) => entry.action), [
-    'loan-opened', 'arrival-recorded', 'return-measured', 'clearance-recorded', 'handoff-issued',
+    'loan-opened', 'arrival-recorded', 'return-measured', 'clearance-recorded',
+    'reservation-booked', 'handoff-issued',
   ]);
 });
 

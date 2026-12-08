@@ -1,3 +1,4 @@
+import { Appointments } from './appointments.js';
 import { Conservation } from '../conservation/assessment.js';
 import { DeskFault, digest, integer, token } from '../protocol/format.js';
 import { Catalogue } from '../register/catalog.js';
@@ -26,6 +27,7 @@ export class Custody {
     private readonly db: CollectionDatabase,
     private readonly catalogue: Catalogue,
     private readonly conservation: Conservation,
+    private readonly appointments: Appointments,
     key: Buffer,
   ) {
     if (key.length !== 32) {
@@ -75,6 +77,7 @@ export class Custody {
       if (request.issuedAt < earliest || request.issuedAt > loan.dueAt) {
         throw new DeskFault('conflict', 'handoff is outside the authorized time window');
       }
+      this.appointments.requireUsable(loan.id, request.surveyId, request.issuedAt);
       const receipt = sealReceipt({
         ...request,
         surveyFingerprint: String(latest.fingerprint),
@@ -83,6 +86,7 @@ export class Custody {
       }, this.key);
       this.db.query.prepare('INSERT INTO handoffs VALUES(?,?,?,?,?,?)')
         .run(request.id, requestHash, loan.id, request.surveyId, request.issuedAt, receipt);
+      this.appointments.consume(loan.id);
       this.db.query.prepare("UPDATE objects SET status='returned',custodian=? WHERE id=?")
         .run(request.to, loan.id);
       this.db.log(loan.id, 'handoff-issued', request.id, request.issuedAt);

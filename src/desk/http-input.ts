@@ -2,6 +2,7 @@ import type { IncomingMessage } from 'node:http';
 import { DeskFault, integer, token } from '../protocol/format.js';
 import { METRICS, type Metric } from '../protocol/survey.js';
 import type { Clearance } from '../conservation/assessment.js';
+import type { AppointmentRequest, ObjectionRequest, ResolutionRequest } from '../custody/appointments.js';
 import type { HandoffRequest } from '../custody/handoff.js';
 import type { Institution, Instrument, LoanPlan, ZonePolicy } from '../register/catalog.js';
 import type { RegisterFilter } from './desk.js';
@@ -124,6 +125,39 @@ export function handoff(input: JsonObject): HandoffRequest {
     to: string(input, 'to'),
     issuedAt: number(input, 'issuedAt'),
     seal: string(input, 'seal'),
+  };
+}
+
+export function appointment(input: JsonObject): AppointmentRequest {
+  return {
+    id: string(input, 'id'),
+    objectId: string(input, 'objectId'),
+    surveyId: string(input, 'surveyId'),
+    carrier: string(input, 'carrier'),
+    from: string(input, 'from'),
+    to: string(input, 'to'),
+    issuedAt: number(input, 'issuedAt'),
+    expiresAt: number(input, 'expiresAt'),
+    seal: string(input, 'seal'),
+  };
+}
+
+export function objection(input: JsonObject): ObjectionRequest {
+  return {
+    id: string(input, 'id'),
+    objectId: string(input, 'objectId'),
+    surveyId: string(input, 'surveyId'),
+    reviewer: string(input, 'reviewer'),
+    institution: string(input, 'institution'),
+    evidence: string(input, 'evidence'),
+    raisedAt: number(input, 'raisedAt'),
+  };
+}
+
+export function resolution(input: JsonObject): Omit<ResolutionRequest, 'id'> {
+  return {
+    resolvedAt: number(input, 'resolvedAt'),
+    resolution: string(input, 'resolution'),
   };
 }
 

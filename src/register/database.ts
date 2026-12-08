@@ -84,6 +84,33 @@ CREATE TABLE IF NOT EXISTS handoffs (
   issued_at INTEGER NOT NULL,
   receipt BLOB NOT NULL
 ) STRICT;
+CREATE TABLE IF NOT EXISTS reservations (
+  id TEXT PRIMARY KEY,
+  request_sha TEXT NOT NULL,
+  object_id TEXT NOT NULL REFERENCES objects(id),
+  survey_id TEXT NOT NULL REFERENCES surveys(id),
+  carrier TEXT NOT NULL REFERENCES institutions(id),
+  issued_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('active','detained','released')),
+  token BLOB NOT NULL,
+  CHECK(expires_at > issued_at)
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_reservation ON reservations(object_id) WHERE status IN ('active','detained');
+CREATE TABLE IF NOT EXISTS objections (
+  id TEXT PRIMARY KEY,
+  request_sha TEXT NOT NULL,
+  object_id TEXT NOT NULL REFERENCES objects(id),
+  survey_id TEXT NOT NULL REFERENCES surveys(id),
+  reviewer TEXT NOT NULL,
+  institution TEXT NOT NULL REFERENCES institutions(id),
+  evidence TEXT NOT NULL,
+  raised_at INTEGER NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('open','resolved')),
+  resolved_at INTEGER,
+  resolution TEXT
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_objection ON objections(survey_id) WHERE state='open';
 CREATE TABLE IF NOT EXISTS actions (
   sequence INTEGER PRIMARY KEY,
   object_id TEXT NOT NULL REFERENCES objects(id),
@@ -92,7 +119,36 @@ CREATE TABLE IF NOT EXISTS actions (
   action_time INTEGER NOT NULL
 ) STRICT;`;
 
-const schemaVersion = 1;
+const schemaVersion = 2;
+
+const reservationSchema = `
+CREATE TABLE IF NOT EXISTS reservations (
+  id TEXT PRIMARY KEY,
+  request_sha TEXT NOT NULL,
+  object_id TEXT NOT NULL REFERENCES objects(id),
+  survey_id TEXT NOT NULL REFERENCES surveys(id),
+  carrier TEXT NOT NULL REFERENCES institutions(id),
+  issued_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('active','detained','released')),
+  token BLOB NOT NULL,
+  CHECK(expires_at > issued_at)
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_reservation ON reservations(object_id) WHERE status IN ('active','detained');
+CREATE TABLE IF NOT EXISTS objections (
+  id TEXT PRIMARY KEY,
+  request_sha TEXT NOT NULL,
+  object_id TEXT NOT NULL REFERENCES objects(id),
+  survey_id TEXT NOT NULL REFERENCES surveys(id),
+  reviewer TEXT NOT NULL,
+  institution TEXT NOT NULL REFERENCES institutions(id),
+  evidence TEXT NOT NULL,
+  raised_at INTEGER NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('open','resolved')),
+  resolved_at INTEGER,
+  resolution TEXT
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_objection ON objections(survey_id) WHERE state='open';`;
 
 export class CollectionDatabase {
   readonly query: DatabaseSync;
@@ -102,12 +158,18 @@ export class CollectionDatabase {
     try {
       this.query.exec('PRAGMA busy_timeout=1500; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
       const row = this.query.prepare('PRAGMA user_version').get();
-      if (row?.user_version === 0) {
+      const version = Number(row?.user_version ?? 0);
+      if (version === 0) {
         this.write(() => {
           this.query.exec(schema);
           this.query.exec(`PRAGMA user_version = ${schemaVersion}`);
         });
-      } else if (row?.user_version !== schemaVersion) {
+      } else if (version === 1) {
+        this.write(() => {
+          this.query.exec(reservationSchema);
+          this.query.exec(`PRAGMA user_version = ${schemaVersion}`);
+        });
+      } else if (version !== schemaVersion) {
         throw new DeskFault('unavailable', 'database schema version is unsupported');
       }
     } catch (error) {

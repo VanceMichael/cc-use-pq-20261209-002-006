@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { DeskFault, MAX_PACKET, type FaultCode } from '../protocol/format.js';
 import { CollectionDesk } from './desk.js';
 import { body, clearance, handoff, institution, instrument, jsonBody, loan, numericParameter,
-  registerFilter } from './http-input.js';
+  objection, appointment, registerFilter, resolution } from './http-input.js';
 
 const failureStatus: Record<FaultCode, number> = {
   invalid: 400,
@@ -68,6 +68,10 @@ async function route(desk: CollectionDesk, req: IncomingMessage, res: ServerResp
     if (handoffId) {
       return send(res, 200, desk.custody.receipt(handoffId));
     }
+    const reservationId = pathId(path, /^\/reservations\/([^/]+)\/token$/);
+    if (reservationId) {
+      return send(res, 200, desk.appointments.appointmentToken(reservationId));
+    }
   }
   if (req.method === 'POST') {
     if (path === '/institutions') {
@@ -99,6 +103,22 @@ async function route(desk: CollectionDesk, req: IncomingMessage, res: ServerResp
       const request = handoff(await jsonBody(req));
       const issued = desk.custody.issue(request);
       return send(res, issued.repeated ? 200 : 201, issued.receipt);
+    }
+    if (path === '/reservations') {
+      const request = appointment(await jsonBody(req));
+      const booked = desk.appointments.book(request);
+      return send(res, booked.repeated ? 200 : 201, booked.token);
+    }
+    if (path === '/objections') {
+      const request = objection(await jsonBody(req));
+      const raised = desk.appointments.raise(request);
+      return send(res, raised.repeated ? 200 : 201, raised.objection);
+    }
+    const objectionId = pathId(path, /^\/objections\/([^/]+)\/resolution$/);
+    if (objectionId) {
+      const request = resolution(await jsonBody(req));
+      const settled = desk.appointments.resolve({ ...request, id: objectionId });
+      return send(res, settled.repeated ? 200 : 201, settled.objection);
     }
   }
   throw new DeskFault('missing', 'route not found');

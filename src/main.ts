@@ -1,9 +1,10 @@
 import { readOfflinePacket, explainReceipt } from './desk/inspection.js';
 import { CollectionDesk } from './desk/desk.js';
 import { createDeskServer } from './desk/server.js';
+import { verifyAppointment } from './custody/appointment.js';
 import { verifyReceipt } from './custody/receipt.js';
 import { decodeSurvey } from './protocol/survey.js';
-import { MAX_PACKET, integer } from './protocol/format.js';
+import { detectEnvelopeKind, MAX_PACKET, integer } from './protocol/format.js';
 
 function loadKey(): Buffer {
   const hex = process.env.DESK_KEY ?? '';
@@ -41,11 +42,28 @@ async function run(args: string[]): Promise<void> {
     }
     case 'verify': {
       if (args.length !== 2) {
-        throw new Error('Usage: npm start -- verify RECEIPT');
+        throw new Error('Usage: npm start -- verify CREDENTIAL');
       }
-      const receipt = verifyReceipt(await readOfflinePacket(args[1], MAX_PACKET + 32), loadKey());
-      console.log(JSON.stringify(receipt, null, 2));
-      return;
+      const bytes = await readOfflinePacket(args[1], MAX_PACKET + 32);
+      const kind = detectEnvelopeKind(bytes.subarray(0, bytes.length - 32));
+      if (kind === 'reservation') {
+        const token = verifyAppointment(bytes, loadKey());
+        const now = Date.now();
+        console.log(JSON.stringify({
+          kind,
+          ...token,
+          expired: now > token.expiresAt,
+          finalDelivery: false,
+          now,
+        }, null, 2));
+        return;
+      }
+      if (kind === 'handoff') {
+        const receipt = verifyReceipt(bytes, loadKey());
+        console.log(JSON.stringify({ kind, ...receipt, finalDelivery: true }, null, 2));
+        return;
+      }
+      throw new Error('the credential is a survey packet, not an appointment or a handoff receipt');
     }
     case 'inspect-survey': {
       if (args.length !== 2) {
@@ -59,7 +77,11 @@ async function run(args: string[]): Promise<void> {
       if (args.length !== 4) {
         throw new Error('Usage: npm start -- check-pair RECEIPT ARRIVAL RETURN');
       }
-      const receipt = verifyReceipt(await readOfflinePacket(args[1], MAX_PACKET + 32), loadKey());
+      const receiptBytes = await readOfflinePacket(args[1], MAX_PACKET + 32);
+      if (detectEnvelopeKind(receiptBytes.subarray(0, receiptBytes.length - 32)) !== 'handoff') {
+        throw new Error('check-pair requires a completed handoff receipt, not a pickup reservation');
+      }
+      const receipt = verifyReceipt(receiptBytes, loadKey());
       const arrival = decodeSurvey(await readOfflinePacket(args[2], MAX_PACKET));
       const returned = decodeSurvey(await readOfflinePacket(args[3], MAX_PACKET));
       const result = explainReceipt(receipt, arrival, returned);
@@ -70,7 +92,7 @@ async function run(args: string[]): Promise<void> {
       return;
     }
     default:
-      throw new Error('Usage: npm start -- serve | verify RECEIPT | inspect-survey SURVEY | check-pair RECEIPT ARRIVAL RETURN');
+      throw new Error('Usage: npm start -- serve | verify CREDENTIAL | inspect-survey SURVEY | check-pair RECEIPT ARRIVAL RETURN');
   }
 }
 

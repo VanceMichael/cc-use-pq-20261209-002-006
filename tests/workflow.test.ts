@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { acceptArrival, arrival, heldSurvey, meter, plan, request, returned, sampleKey, setup } from '../examples/scenario.js';
+import { acceptArrival, appointment, arrival, bookAppointment, heldSurvey, meter, plan, request,
+  returned, sampleKey, setup } from '../examples/scenario.js';
 import { encodeSurvey } from '../src/protocol/survey.js';
+import { verifyAppointment } from '../src/custody/appointment.js';
 import { verifyReceipt } from '../src/custody/receipt.js';
 
 function fixture(t: TestContext) {
@@ -83,12 +85,13 @@ test('valid survey retry is byte exact and never reopens a returned loan', t => 
   assert.throws(() => desk.intake.accept(encodeSurvey({ ...arrival, id: 'ARR-2' })), /already been recorded/);
   const end = encodeSurvey(returned);
   assert.equal(desk.intake.accept(end).repeated, false);
+  desk.appointments.book(appointment);
   const issued = desk.custody.issue(request);
   assert.equal(issued.repeated, false);
   assert.equal(desk.intake.accept(end).repeated, true);
   assert.deepEqual(desk.intake.packet(returned.id), end);
   assert.equal(desk.lookup(plan.id).loan.status, 'returned');
-  assert.equal(desk.history(plan.id, 0, 20).length, 4);
+  assert.equal(desk.history(plan.id, 0, 20).length, 5);
 });
 
 test('comparisons use the declared zone and metric, include signed differences, and accept exactly the tolerance', t => {
@@ -175,13 +178,14 @@ test('clearance controls the earliest handoff and ownership controls both partic
   acceptArrival(desk);
   desk.intake.accept(encodeSurvey(heldSurvey()));
   desk.conservation.recordClearance(returned.id, clearance);
+  desk.appointments.book({ ...appointment, issuedAt: 460 });
   assert.throws(() => desk.custody.issue({ ...request, issuedAt: 449 }), /authorized time/);
   assert.throws(() => desk.custody.issue({ ...request, issuedAt: 1001 }), /authorized time/);
   assert.throws(() => desk.custody.issue({ ...request, to: 'OTHER' }), /ownership/);
   assert.throws(() => desk.custody.issue({ ...request, from: 'OTHER' }), /ownership/);
-  const bound = verifyReceipt(desk.custody.issue({ ...request, issuedAt: 450 }).receipt, sampleKey);
+  const bound = verifyReceipt(desk.custody.issue({ ...request, issuedAt: 500 }).receipt, sampleKey);
   assert.equal(bound.clearedBy, clearance.reviewer);
-  assert.equal(bound.issuedAt, 450);
+  assert.equal(bound.issuedAt, 500);
   assert.equal(bound.seal, request.seal);
   assert.equal(desk.lookup(plan.id).loan.custodian, plan.owner);
 });
@@ -190,6 +194,7 @@ test('issued handoff freezes its bytes and a second handoff cannot consume the s
   const desk = fixture(t);
   acceptArrival(desk);
   const result = desk.intake.accept(encodeSurvey(returned));
+  const booked = desk.appointments.book(appointment);
   const issued = desk.custody.issue(request);
   const opened = verifyReceipt(issued.receipt, sampleKey);
   assert.equal(opened.surveyFingerprint, result.survey.fingerprint);
@@ -200,8 +205,9 @@ test('issued handoff freezes its bytes and a second handoff cannot consume the s
   assert.throws(() => desk.custody.issue({ ...request, seal: 'OTHER' }), /different receipt/);
   assert.throws(() => desk.custody.issue({ ...request, id: 'OTHER' }), /outside the handoff stage/);
   assert.deepEqual(desk.custody.receipt(request.id), issued.receipt);
+  assert.ok(desk.appointments.appointmentToken(appointment.id).equals(booked.token));
   assert.deepEqual(desk.history(plan.id, 0, 20).map(event => event.action), [
-    'loan-opened', 'arrival-recorded', 'return-measured', 'handoff-issued',
+    'loan-opened', 'arrival-recorded', 'return-measured', 'reservation-booked', 'handoff-issued',
   ]);
 });
 

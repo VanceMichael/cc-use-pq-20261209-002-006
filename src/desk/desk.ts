@@ -1,4 +1,5 @@
 import { Conservation } from '../conservation/assessment.js';
+import { Appointments } from '../custody/appointments.js';
 import { Custody } from '../custody/handoff.js';
 import { Catalogue } from '../register/catalog.js';
 import { CollectionDatabase } from '../register/database.js';
@@ -24,15 +25,17 @@ export class CollectionDesk {
   readonly conservation: Conservation;
   readonly intake: Intake;
   readonly custody: Custody;
+  readonly appointments: Appointments;
   private readonly db: CollectionDatabase;
 
-  constructor(location: string, key: Buffer) {
+  constructor(location: string, key: Buffer, private readonly clock: () => number = () => Date.now()) {
     this.db = new CollectionDatabase(location);
     try {
       this.catalogue = new Catalogue(this.db);
       this.conservation = new Conservation(this.db, this.catalogue);
-      this.intake = new Intake(this.db, this.catalogue, this.conservation);
-      this.custody = new Custody(this.db, this.catalogue, this.conservation, key);
+      this.appointments = new Appointments(this.db, this.catalogue, this.conservation, key);
+      this.intake = new Intake(this.db, this.catalogue, this.conservation, this.appointments);
+      this.custody = new Custody(this.db, this.catalogue, this.conservation, this.appointments, key);
     } catch (error) {
       this.db.close();
       throw error;
@@ -48,12 +51,15 @@ export class CollectionDesk {
       const handoff = this.db.query.prepare(
         'SELECT id,issued_at AS issuedAt FROM handoffs WHERE object_id=?',
       ).get(id);
+      const now = this.clock();
       return {
         loan,
         zones: this.catalogue.zones(id),
         surveys,
         assessment,
         handoff: handoff ?? null,
+        reservation: this.appointments.openReservation(id, now),
+        objections: this.appointments.objections(id),
       };
     });
   }
